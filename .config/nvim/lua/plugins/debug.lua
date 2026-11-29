@@ -22,9 +22,6 @@ return {
     -- Installs the debug adapters for you
     'mason-org/mason.nvim',
     'jay-babu/mason-nvim-dap.nvim',
-
-    -- Add your own debuggers here
-    'leoluz/nvim-dap-go',
   },
   keys = {
     -- Basic debugging keymaps, feel free to change to your liking!
@@ -54,7 +51,7 @@ return {
       -- online, please don't ask me how to install them :)
       ensure_installed = {
         -- Update this to ensure that you have the debuggers for the langs you want
-        'delve',
+        'js',
       },
     }
 
@@ -98,13 +95,111 @@ return {
     dap.listeners.before.event_terminated['dapui_config'] = dapui.close
     dap.listeners.before.event_exited['dapui_config'] = dapui.close
 
-    -- Install golang specific config
-    require('dap-go').setup {
-      delve = {
-        -- On Windows delve must be run attached or it crashes.
-        -- See https://github.com/leoluz/nvim-dap-go/blob/main/README.md#configuring
-        detached = vim.fn.has 'win32' == 0,
+    -- JavaScript / TypeScript via vscode-js-debug (Mason package: js-debug-adapter)
+    -- mason-nvim-dap has no default handler for it, so wire it up manually.
+    dap.adapters['pwa-node'] = {
+      type = 'server',
+      host = '127.0.0.1',
+      port = '${port}',
+      executable = {
+        command = 'js-debug-adapter',
+        -- Pin the host: by default it listens on "localhost", which can resolve to ::1
+        -- and then refuse the 127.0.0.1 connection above.
+        args = { '${port}', '127.0.0.1' },
       },
     }
+
+    for _, language in ipairs { 'javascript', 'typescript', 'javascriptreact', 'typescriptreact' } do
+      dap.configurations[language] = {
+        {
+          type = 'pwa-node',
+          request = 'launch',
+          name = 'Launch file',
+          program = '${file}',
+          cwd = '${workspaceFolder}',
+        },
+        {
+          type = 'pwa-node',
+          request = 'attach',
+          name = 'Attach to process',
+          processId = require('dap.utils').pick_process,
+          cwd = '${workspaceFolder}',
+        },
+      }
+    end
+
+    -- Debug the current test file under jest or mocha. "Launch file" can't do this:
+    -- plain `node` doesn't define `test`/`describe`. Paths resolve from the nearest
+    -- package.json, not nvim's cwd, so it works in nested repos.
+    local function project_root()
+      return vim.fs.root(0, 'package.json') or vim.fn.getcwd()
+    end
+
+    -- Carry over `--require x` / `-r x` from the project's `npm test` script
+    -- (e.g. express needs `--require test/support/env`).
+    local function mocha_requires(root)
+      local ok, pkg = pcall(function()
+        return vim.json.decode(table.concat(vim.fn.readfile(root .. '/package.json'), '\n'))
+      end)
+      local script = ok and pkg.scripts and pkg.scripts.test or ''
+      local args = {}
+      for flag, value in script:gmatch '(%-%-?r%a*)%s+(%S+)' do
+        if flag == '--require' or flag == '-r' then
+          vim.list_extend(args, { '--require', value })
+        end
+      end
+      return args
+    end
+
+    for _, language in ipairs { 'javascript', 'typescript' } do
+      vim.list_extend(dap.configurations[language], {
+        {
+          type = 'pwa-node',
+          request = 'launch',
+          name = 'Debug jest test file',
+          cwd = project_root,
+          program = function()
+            return project_root() .. '/node_modules/jest/bin/jest.js'
+          end,
+          -- --runInBand keeps tests in the process the debugger is attached to.
+          args = { '--runInBand', '--coverage=false', '${file}' },
+          console = 'integratedTerminal',
+          skipFiles = { '<node_internals>/**' },
+        },
+        {
+          type = 'pwa-node',
+          request = 'launch',
+          name = 'Debug mocha test file',
+          cwd = project_root,
+          -- _mocha runs in-process; bin/mocha may re-spawn node.
+          program = function()
+            return project_root() .. '/node_modules/mocha/bin/_mocha'
+          end,
+          args = function()
+            local args = mocha_requires(project_root())
+            vim.list_extend(args, { '--timeout', '0', vim.fn.expand '%:p' })
+            return args
+          end,
+          console = 'integratedTerminal',
+          skipFiles = { '<node_internals>/**' },
+        },
+      })
+    end
+
+    -- Node strips TS types natively, which "Launch file" relies on. tsx also handles
+    -- enums, namespaces, tsconfig paths and extensionless imports.
+    for _, language in ipairs { 'typescript', 'typescriptreact' } do
+      table.insert(dap.configurations[language], 2, {
+        type = 'pwa-node',
+        request = 'launch',
+        name = 'Launch file (tsx)',
+        runtimeExecutable = 'npx',
+        runtimeArgs = { '--yes', 'tsx' },
+        program = '${file}',
+        cwd = '${workspaceFolder}',
+        sourceMaps = true,
+        skipFiles = { '<node_internals>/**', '**/node_modules/**' },
+      })
+    end
   end,
 }
