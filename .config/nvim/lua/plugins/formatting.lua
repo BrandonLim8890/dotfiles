@@ -44,9 +44,39 @@ return {
     'stevearc/conform.nvim',
     event = { 'BufWritePre' },
     cmd = { 'ConformInfo' },
+    -- init runs at startup, before conform lazy-loads, so these commands always exist.
+    init = function()
+      -- Format on save starts off. :FormatEnable turns it on.
+      vim.g.disable_autoformat = true
+      vim.api.nvim_create_user_command('FormatDisable', function(args)
+        if args.bang then
+          vim.b.disable_autoformat = true -- :FormatDisable! = this buffer only
+        else
+          vim.g.disable_autoformat = true
+          vim.b.disable_autoformat = nil
+        end
+      end, { desc = 'Disable format on save', bang = true })
+      vim.api.nvim_create_user_command('FormatEnable', function(args)
+        if args.bang then
+          vim.b.disable_autoformat = false -- :FormatEnable! = this buffer only
+        else
+          vim.g.disable_autoformat = false
+          vim.b.disable_autoformat = nil
+        end
+      end, { desc = 'Enable format on save', bang = true })
+    end,
     opts = {
       notify_on_error = false,
       format_on_save = function(bufnr)
+        -- Toggled with :FormatEnable / :FormatDisable (see init below).
+        -- A buffer-local setting (from the ! variants) wins over the global one.
+        local disabled = vim.b[bufnr].disable_autoformat
+        if disabled == nil then
+          disabled = vim.g.disable_autoformat
+        end
+        if disabled then
+          return
+        end
         local enabled = {
           python = true,
           lua = true,
