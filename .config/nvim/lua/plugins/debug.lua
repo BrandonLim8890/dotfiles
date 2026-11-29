@@ -22,17 +22,83 @@ return {
     -- Installs the debug adapters for you
     'mason-org/mason.nvim',
     'jay-babu/mason-nvim-dap.nvim',
+
+    -- Strips comments and trailing commas from .vscode/launch.json (see config below)
+    'nvim-lua/plenary.nvim',
+
+    -- Shows variable values inline next to the code while stopped
+    { 'theHamsta/nvim-dap-virtual-text', opts = {} },
   },
+  -- <leader>x, not <leader>d: <leader>d is "delete without yank" (keymaps.lua).
+  -- Letters follow LazyVim's dap extra, except o = over / O = out.
   keys = {
-    -- Basic debugging keymaps, feel free to change to your liking!
-    { '<F5>', function() require('dap').continue() end, desc = 'Debug: Start/Continue' },
-    { '<F1>', function() require('dap').step_into() end, desc = 'Debug: Step Into' },
-    { '<F2>', function() require('dap').step_over() end, desc = 'Debug: Step Over' },
-    { '<F3>', function() require('dap').step_out() end, desc = 'Debug: Step Out' },
-    { '<leader>b', function() require('dap').toggle_breakpoint() end, desc = 'Debug: Toggle Breakpoint' },
-    { '<leader>B', function() require('dap').set_breakpoint(vim.fn.input 'Breakpoint condition: ') end, desc = 'Debug: Set Breakpoint' },
+    {
+      '<leader>xc',
+      function()
+        require('dap').continue()
+      end,
+      desc = 'Debug: Start/Continue',
+    },
+    {
+      '<leader>xi',
+      function()
+        require('dap').step_into()
+      end,
+      desc = 'Debug: Step Into',
+    },
+    {
+      '<leader>xo',
+      function()
+        require('dap').step_over()
+      end,
+      desc = 'Debug: Step Over',
+    },
+    {
+      '<leader>xO',
+      function()
+        require('dap').step_out()
+      end,
+      desc = 'Debug: Step Out',
+    },
+    {
+      '<leader>xb',
+      function()
+        require('dap').toggle_breakpoint()
+      end,
+      desc = 'Debug: Toggle Breakpoint',
+    },
+    {
+      '<leader>xB',
+      function()
+        require('dap').set_breakpoint(vim.fn.input 'Breakpoint condition: ')
+      end,
+      desc = 'Debug: Set Breakpoint',
+    },
     -- Toggle to see last session result. Without this, you can't see session output in case of unhandled exception.
-    { '<F7>', function() require('dapui').toggle() end, desc = 'Debug: See last session result.' },
+    {
+      '<leader>xu',
+      function()
+        require('dapui').toggle()
+      end,
+      desc = 'Debug: See last session result.',
+    },
+    -- Both use the expression under the cursor, or the visual selection.
+    {
+      '<leader>xe',
+      function()
+        require('dapui').eval()
+      end,
+      mode = { 'n', 'x' },
+      desc = 'Debug: Evaluate expression',
+    },
+    {
+      '<leader>xw',
+      function()
+        require('dapui').elements.watches.add()
+      end,
+      mode = { 'n', 'x' },
+      desc = 'Debug: Watch expression',
+    },
   },
   config = function()
     local dap = require 'dap'
@@ -90,6 +156,12 @@ return {
     --   local hl = (type == 'Stopped') and 'DapStop' or 'DapBreak'
     --   vim.fn.sign_define(tp, { text = icon, texthl = hl, numhl = hl })
     -- end
+
+    -- dap.continue() already picks up .vscode/launch.json (relative to cwd) through
+    -- nvim-dap's built-in provider, but its decoder rejects the trailing commas VS Code allows.
+    require('dap.ext.vscode').json_decode = function(str)
+      return vim.json.decode(require('plenary.json').json_strip_comments(str))
+    end
 
     dap.listeners.after.event_initialized['dapui_config'] = dapui.open
     dap.listeners.before.event_terminated['dapui_config'] = dapui.close
