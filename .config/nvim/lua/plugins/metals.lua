@@ -4,7 +4,9 @@ local env = require 'env'
 -- pom.xml. Generated classes (Immutables, CHIRP) only exist after a build, so:
 --   mvn compile  →  :MetalsImportBuild
 -- Adapted from https://github.com/jacobtie/dotfiles/blob/main/.config/nvim/lua/plugins/lsp.lua
-if not env.is_hubspot then return {} end
+if not env.is_hubspot then
+  return {}
+end
 
 -- Run `mvn compile` from the repo root so generated sources exist for Metals.
 -- Doesn't re-import; follow up with :MetalsImportBuild (<leader>mb) when generated code changed.
