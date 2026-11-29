@@ -1,0 +1,1 @@
+../../.config/opencode/commands/nvim-learn.md
