@@ -157,10 +157,41 @@ return {
     --   vim.fn.sign_define(tp, { text = icon, texthl = hl, numhl = hl })
     -- end
 
-    -- dap.continue() already picks up .vscode/launch.json (relative to cwd) through
-    -- nvim-dap's built-in provider, but its decoder rejects the trailing commas VS Code allows.
-    require('dap.ext.vscode').json_decode = function(str)
+    -- .vscode/launch.json entries show up in the dap.continue() picker after the
+    -- divider below. nvim-dap reads the file by itself (load_launchjs is deprecated),
+    -- but its decoder rejects the trailing commas VS Code allows.
+    local vscode = require 'dap.ext.vscode'
+    vscode.json_decode = function(str)
       return vim.json.decode(require('plenary.json').json_strip_comments(str))
+    end
+    -- It also only looks in <cwd>/.vscode, so search up from the current file instead.
+    dap.providers.configs['dap.launch.json'] = function(bufnr)
+      local root = vim.fs.root(bufnr, function(name, path)
+        return name == '.vscode' and vim.uv.fs_stat(path .. '/.vscode/launch.json') ~= nil
+      end) or vim.fn.getcwd()
+      local ok, configs = pcall(vscode.getconfigs, root .. '/.vscode/launch.json')
+      if not ok then
+        vim.notify_once("Can't read launch.json:\n" .. configs, vim.log.levels.WARN, { title = 'DAP' })
+        return {}
+      end
+      -- Like VS Code, ${workspaceFolder} is the folder holding .vscode, not nvim's cwd.
+      local function expand(value)
+        if type(value) == 'string' then
+          return (value:gsub('%${workspaceFolder}', function()
+            return root
+          end))
+        elseif type(value) == 'table' then
+          for k, v in pairs(value) do
+            value[k] = expand(v)
+          end
+        end
+        return value
+      end
+      for _, config in ipairs(configs) do
+        expand(config)
+        config.cwd = config.cwd or root
+      end
+      return configs
     end
 
     dap.listeners.after.event_initialized['dapui_config'] = dapui.open
@@ -169,17 +200,30 @@ return {
 
     -- JavaScript / TypeScript via vscode-js-debug (Mason package: js-debug-adapter)
     -- mason-nvim-dap has no default handler for it, so wire it up manually.
-    dap.adapters['pwa-node'] = {
-      type = 'server',
-      host = '127.0.0.1',
-      port = '${port}',
-      executable = {
-        command = 'js-debug-adapter',
-        -- Pin the host: by default it listens on "localhost", which can resolve to ::1
-        -- and then refuse the 127.0.0.1 connection above.
-        args = { '${port}', '127.0.0.1' },
-      },
-    }
+    -- Same adapter types as nvim-dap-vscode-js registers, so launch.json files from VS Code work.
+    -- VS Code's `node` and `chrome` are aliases js-debug itself doesn't know, so rewrite them.
+    local js_debug_aliases = { node = 'pwa-node', chrome = 'pwa-chrome' }
+    for _, adapter_type in ipairs { 'pwa-node', 'node', 'pwa-chrome', 'chrome', 'node-terminal' } do
+      dap.adapters[adapter_type] = {
+        type = 'server',
+        host = '127.0.0.1',
+        port = '${port}',
+        executable = {
+          command = 'js-debug-adapter',
+          -- Pin the host: by default it listens on "localhost", which can resolve to ::1
+          -- and then refuse the 127.0.0.1 connection above.
+          args = { '${port}', '127.0.0.1' },
+        },
+        enrich_config = function(config, on_config)
+          local real_type = js_debug_aliases[config.type]
+          if real_type then
+            config = vim.deepcopy(config)
+            config.type = real_type
+          end
+          on_config(config)
+        end,
+      }
+    end
 
     for _, language in ipairs { 'javascript', 'typescript', 'javascriptreact', 'typescriptreact' } do
       dap.configurations[language] = {
@@ -271,6 +315,15 @@ return {
         cwd = '${workspaceFolder}',
         sourceMaps = true,
         skipFiles = { '<node_internals>/**', '**/node_modules/**' },
+      })
+    end
+
+    -- Picker label only: launch.json entries are listed right after it.
+    for _, language in ipairs { 'javascript', 'typescript', 'javascriptreact', 'typescriptreact' } do
+      table.insert(dap.configurations[language], {
+        name = '----- ↓ launch.json configs ↓ -----',
+        type = '',
+        request = 'launch',
       })
     end
   end,
